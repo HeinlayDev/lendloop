@@ -1,0 +1,275 @@
+{
+  "name": "LendLoop - Request notification",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lendloop-loan-event",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "f0ab116a-ccaa-551b-852a-ea8b3265a834",
+      "name": "Webhook: loan event",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        300
+      ],
+      "webhookId": "edfa84a8-a13f-5625-b5e3-98ddcb849696"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Checks that the request really came from our Convex backend.\n// Convex signs `${timestamp}.${body}` with LENDLOOP_CONVEX_TO_N8N_SECRET.\nconst crypto = require('crypto');\nconst secret = $env.LENDLOOP_CONVEX_TO_N8N_SECRET;\nconst item = $input.first().json;\nconst headers = item.headers || {};\nconst timestamp = headers['x-lendloop-timestamp'];\nconst signature = headers['x-lendloop-signature'] || '';\n\nlet valid = false;\nlet reason = 'ok';\nif (!secret) {\n  reason = 'secret not configured';\n} else if (!timestamp || !signature) {\n  reason = 'missing signature headers';\n} else if (Math.abs(Date.now() / 1000 - Number(timestamp)) > 300) {\n  reason = 'timestamp too old (possible replay)';\n} else {\n  // Convex sends compact JSON, so re-serialising the parsed body gives the same bytes.\n  const body = JSON.stringify(item.body);\n  const expected = 'sha256=' + crypto.createHmac('sha256', secret).update(`${timestamp}.${body}`).digest('hex');\n  const a = Buffer.from(expected);\n  const b = Buffer.from(signature);\n  valid = a.length === b.length && crypto.timingSafeEqual(a, b);\n  if (!valid) reason = 'bad signature';\n}\n\n// Only pass the event on when it is valid. Never log the secret or the headers.\nreturn [{ json: { valid, reason, event: valid ? item.body : null } }];\n"
+      },
+      "id": "fe212297-5f5a-5ae1-94a5-1dbbaabd4613",
+      "name": "Verify signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "218196ff-3a1f-571d-bc63-1f54df730802",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "ab90e553-a51d-5ce4-828b-6d56d2d6fc59",
+      "name": "Signature valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        440,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"received\": true } }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "c0f1904d-2550-5bed-88cf-c6f3ff446fdb",
+      "name": "Respond 200",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"error\": \"invalid signature\" } }}",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "id": "f3c6e027-fafa-55ac-862a-dba23688376f",
+      "name": "Respond 401",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Turns the event into a short message. Uses only first name, tool name and dates.\nconst e = $json.event;\nconst name = e.recipient.firstName;\nconst when = `${e.startDate} to ${e.endDate}`;\nconst messages = {\n  requested: `Hi ${name}, someone asked to borrow your ${e.toolName} (${when}). Open LendLoop to approve or decline.`,\n  approved: `Hi ${name}, good news: your request for the ${e.toolName} (${when}) was approved.`,\n  declined: `Hi ${name}, your request for the ${e.toolName} (${when}) was declined.`,\n  cancelled: `Hi ${name}, a request for the ${e.toolName} (${when}) was cancelled.`,\n  returned: `Hi ${name}, thanks! The ${e.toolName} is marked as returned.`,\n};\nreturn [{\n  json: {\n    loanId: e.loanId,\n    idempotencyKey: e.idempotencyKey,\n    to: e.recipient.email,\n    subject: `LendLoop: request ${e.event}`,\n    text: messages[e.event] || `Hi ${name}, there is an update on the ${e.toolName}.`,\n  },\n}];\n"
+      },
+      "id": "314f5921-53c9-57b4-ac20-8efe1565a5ae",
+      "name": "Build message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Mock delivery: logs the message instead of sending it.\n// To send real email, replace this node with an Email (SMTP) or Slack node\n// whose credentials are stored in n8n Credentials, not in this file.\nfor (const item of $input.all()) {\n  console.log(`[LendLoop notify] to=${item.json.to} subject=\"${item.json.subject}\" text=\"${item.json.text}\"`);\n}\nreturn $input.all().map((item) => ({ json: { ...item.json, channel: 'mock-log', deliveredAt: new Date().toISOString() } }));\n"
+      },
+      "id": "95828103-2ce7-5770-9a27-fd218d7728d8",
+      "name": "Send notification (mock)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Signs a body for Convex with HMAC-SHA256: signature = sha256=hex(HMAC(secret, `${timestamp}.${body}`))\n// The secret comes from an environment variable, so it never appears in this exported workflow.\nconst crypto = require('crypto');\nfunction signForConvex(payload) {\n  const secret = $env.LENDLOOP_N8N_TO_CONVEX_SECRET;\n  if (!secret) throw new Error('LENDLOOP_N8N_TO_CONVEX_SECRET is not set in the n8n environment');\n  const body = JSON.stringify(payload);\n  const timestamp = Math.floor(Date.now() / 1000).toString();\n  const signature = 'sha256=' + crypto.createHmac('sha256', secret).update(`${timestamp}.${body}`).digest('hex');\n  return { body, timestamp, signature };\n}\n\n// Report back to Convex. The idempotencyKey makes retries safe: Convex keeps one row per key.\nreturn $input.all().map((item) => ({\n  json: signForConvex({\n    loanId: item.json.loanId,\n    kind: 'request_notification',\n    status: 'sent',\n    idempotencyKey: item.json.idempotencyKey,\n    channel: item.json.channel,\n  }),\n}));\n"
+      },
+      "id": "c0b67b47-03a5-528b-b402-f57eb1f78eb4",
+      "name": "Sign write-back",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.CONVEX_SITE_URL }}/n8n/events",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "content-type",
+              "value": "application/json"
+            },
+            {
+              "name": "x-lendloop-timestamp",
+              "value": "={{ $json.timestamp }}"
+            },
+            {
+              "name": "x-lendloop-signature",
+              "value": "={{ $json.signature }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.body }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "e73c5da2-df16-57f0-b9e4-24bfe73a3b46",
+      "name": "Write back to Convex",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        200
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    }
+  ],
+  "connections": {
+    "Webhook: loan event": {
+      "main": [
+        [
+          {
+            "node": "Verify signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify signature": {
+      "main": [
+        [
+          {
+            "node": "Signature valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Signature valid?": {
+      "main": [
+        [
+          {
+            "node": "Respond 200",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 401",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond 200": {
+      "main": [
+        [
+          {
+            "node": "Build message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build message": {
+      "main": [
+        [
+          {
+            "node": "Send notification (mock)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send notification (mock)": {
+      "main": [
+        [
+          {
+            "node": "Sign write-back",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign write-back": {
+      "main": [
+        [
+          {
+            "node": "Write back to Convex",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "4e97075309cf5a6c"
+  },
+  "active": false,
+  "pinData": {},
+  "id": "1394cbc42a23560b"
+}

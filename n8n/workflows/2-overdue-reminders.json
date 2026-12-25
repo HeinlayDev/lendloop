@@ -1,0 +1,236 @@
+{
+  "name": "LendLoop - Overdue reminders",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 9 * * *"
+            }
+          ]
+        }
+      },
+      "id": "58b23b22-82a2-5248-9019-9bd42bc16c33",
+      "name": "Every day at 09:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Signs a body for Convex with HMAC-SHA256: signature = sha256=hex(HMAC(secret, `${timestamp}.${body}`))\n// The secret comes from an environment variable, so it never appears in this exported workflow.\nconst crypto = require('crypto');\nfunction signForConvex(payload) {\n  const secret = $env.LENDLOOP_N8N_TO_CONVEX_SECRET;\n  if (!secret) throw new Error('LENDLOOP_N8N_TO_CONVEX_SECRET is not set in the n8n environment');\n  const body = JSON.stringify(payload);\n  const timestamp = Math.floor(Date.now() / 1000).toString();\n  const signature = 'sha256=' + crypto.createHmac('sha256', secret).update(`${timestamp}.${body}`).digest('hex');\n  return { body, timestamp, signature };\n}\n\n// Ask Convex for today's overdue loans. Convex leaves out loans already reminded today.\nreturn [{ json: signForConvex({}) }];\n"
+      },
+      "id": "c8c1750d-375e-5364-9786-6f81475814d5",
+      "name": "Sign request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.CONVEX_SITE_URL }}/n8n/overdue-loans",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "content-type",
+              "value": "application/json"
+            },
+            {
+              "name": "x-lendloop-timestamp",
+              "value": "={{ $json.timestamp }}"
+            },
+            {
+              "name": "x-lendloop-signature",
+              "value": "={{ $json.signature }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.body }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "35930293-9692-5efd-aa77-99c55cf07f2d",
+      "name": "Fetch overdue loans",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "jsCode": "// One item per overdue loan. No items means nothing to do, and the run stops here.\nconst res = $input.first().json;\nreturn (res.loans || []).map((loan) => ({ json: loan }));\n"
+      },
+      "id": "98401a96-440a-555b-816d-4edd13cc29b7",
+      "name": "One item per loan",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Mock reminder: logs instead of sending. Swap for an Email or Slack node in production.\nconst l = $json;\nconsole.log(`[LendLoop reminder] to=${l.borrower.email} \"Hi ${l.borrower.firstName}, the ${l.toolName} was due back on ${l.endDate} (${l.daysOverdue} day(s) ago). Please return it.\"`);\nreturn { json: { loanId: l.loanId, reminderKey: l.reminderKey, channel: 'mock-log' } };\n",
+        "mode": "runOnceForEachItem"
+      },
+      "id": "77b8fa88-9002-5a7a-817e-e1b8b2604cfa",
+      "name": "Send reminder (mock)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Signs a body for Convex with HMAC-SHA256: signature = sha256=hex(HMAC(secret, `${timestamp}.${body}`))\n// The secret comes from an environment variable, so it never appears in this exported workflow.\nconst crypto = require('crypto');\nfunction signForConvex(payload) {\n  const secret = $env.LENDLOOP_N8N_TO_CONVEX_SECRET;\n  if (!secret) throw new Error('LENDLOOP_N8N_TO_CONVEX_SECRET is not set in the n8n environment');\n  const body = JSON.stringify(payload);\n  const timestamp = Math.floor(Date.now() / 1000).toString();\n  const signature = 'sha256=' + crypto.createHmac('sha256', secret).update(`${timestamp}.${body}`).digest('hex');\n  return { body, timestamp, signature };\n}\n\n// reminderKey = overdue:<loanId>:<date>, so a retry or a second run on the same day\n// can't create a duplicate reminder record in Convex.\nreturn {\n  json: signForConvex({\n    loanId: $json.loanId,\n    kind: 'overdue_reminder',\n    status: 'sent',\n    idempotencyKey: $json.reminderKey,\n    channel: $json.channel,\n  }),\n};\n",
+        "mode": "runOnceForEachItem"
+      },
+      "id": "c0b67b47-03a5-528b-b402-f57eb1f78eb4",
+      "name": "Sign write-back",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.CONVEX_SITE_URL }}/n8n/events",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "content-type",
+              "value": "application/json"
+            },
+            {
+              "name": "x-lendloop-timestamp",
+              "value": "={{ $json.timestamp }}"
+            },
+            {
+              "name": "x-lendloop-signature",
+              "value": "={{ $json.signature }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.body }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "e73c5da2-df16-57f0-b9e4-24bfe73a3b46",
+      "name": "Write back to Convex",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    }
+  ],
+  "connections": {
+    "Every day at 09:00": {
+      "main": [
+        [
+          {
+            "node": "Sign request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign request": {
+      "main": [
+        [
+          {
+            "node": "Fetch overdue loans",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch overdue loans": {
+      "main": [
+        [
+          {
+            "node": "One item per loan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "One item per loan": {
+      "main": [
+        [
+          {
+            "node": "Send reminder (mock)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send reminder (mock)": {
+      "main": [
+        [
+          {
+            "node": "Sign write-back",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign write-back": {
+      "main": [
+        [
+          {
+            "node": "Write back to Convex",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "4e97075309cf5a6c"
+  },
+  "active": false,
+  "pinData": {},
+  "id": "bc46d9e69dc35606"
+}

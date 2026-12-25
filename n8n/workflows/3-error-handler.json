@@ -1,0 +1,48 @@
+{
+  "name": "LendLoop - Error handler",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "fc3e7e43-c83c-5685-bc10-8271662572f9",
+      "name": "On workflow error",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Runs when either LendLoop workflow fails after its retries.\n// Logs a short alert so failures are never silent. In production this would\n// page someone (Slack, email, PagerDuty). Payload data is not copied here.\nconst wf = $json.workflow || {};\nconst ex = $json.execution || {};\nconst message = `[LendLoop ALERT] Workflow \"${wf.name}\" failed at node \"${ex.lastNodeExecuted}\": ${ex.error && ex.error.message}. Execution: ${ex.url || ex.id}`;\nconsole.error(message);\nreturn [{ json: { alert: message, at: new Date().toISOString() } }];\n"
+      },
+      "id": "ab3c8d7c-b260-56de-9065-5f9b04aa87ec",
+      "name": "Log alert (mock)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "On workflow error": {
+      "main": [
+        [
+          {
+            "node": "Log alert (mock)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false,
+  "pinData": {},
+  "id": "4e97075309cf5a6c"
+}

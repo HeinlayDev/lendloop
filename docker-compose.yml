@@ -1,0 +1,27 @@
+# Local n8n for LendLoop. Start with: docker compose up -d
+# Secrets come from .env.n8n (git-ignored). Copy .env.n8n.example to start.
+services:
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:2.50.9  # version the workflows were tested on
+    restart: unless-stopped
+    ports:
+      - "5678:5678"
+    env_file:
+      - .env.n8n
+    environment:
+      - GENERIC_TIMEZONE=${GENERIC_TIMEZONE:-UTC}
+      - TZ=${GENERIC_TIMEZONE:-UTC}
+      # Let Code nodes read the two signing secrets and CONVEX_SITE_URL from the environment
+      - N8N_BLOCK_ENV_ACCESS_IN_NODE=false
+      # Let Code nodes use Node's built-in crypto module for HMAC
+      - NODE_FUNCTION_ALLOW_BUILTIN=crypto
+      - N8N_DIAGNOSTICS_ENABLED=false
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./n8n/workflows:/workflows:ro
+    extra_hosts:
+      # Lets n8n reach a Convex backend running on your computer (local deployment)
+      - "host.docker.internal:host-gateway"
+
+volumes:
+  n8n_data:
